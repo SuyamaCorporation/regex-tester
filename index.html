@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>正規表現テスター</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .hl { background: #fde68a; color: #78350f; border-radius: 2px; padding: 0 1px; }
+  .hl-2 { background: #c4b5fd; color: #2e1065; }
+  pre { white-space: pre-wrap; word-break: break-word; }
+  @keyframes shine {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(168, 85, 247, 0); }
+    50%      { box-shadow: 0 0 20px 4px rgba(168, 85, 247, 0.35); }
+  }
+  .live { animation: shine 2s ease-in-out infinite; }
+  .grad { background: linear-gradient(135deg, #faf5ff 0%, #ede9fe 100%); }
+</style>
+</head>
+<body class="min-h-screen grad py-6 px-4">
+<main class="max-w-3xl mx-auto">
+  <header class="mb-6 text-center">
+    <h1 class="text-3xl font-bold text-purple-800">⟨/⟩ 正規表現テスター</h1>
+    <p class="text-sm text-purple-700 mt-1">パターンとテキストを書くとリアルタイムでマッチをハイライト</p>
+  </header>
+
+  <section class="bg-white rounded-2xl shadow-lg p-5 mb-4">
+    <label for="pattern" class="block text-xs text-purple-700 mb-1">パターン /…/flags</label>
+    <div class="flex gap-2">
+      <span class="mono text-purple-500 text-xl pt-2">/</span>
+      <input id="pattern" type="text" autocomplete="off" spellcheck="false"
+        class="flex-1 mono border-2 border-purple-200 rounded-lg px-3 py-2 focus:outline-none focus:border-purple-500"
+        value="(\w+)@(\w+\.\w+)" aria-label="正規表現パターン" />
+      <span class="mono text-purple-500 text-xl pt-2">/</span>
+      <input id="flags" type="text" autocomplete="off" spellcheck="false"
+        class="w-20 mono border-2 border-purple-200 rounded-lg px-3 py-2 focus:outline-none focus:border-purple-500"
+        value="gi" aria-label="フラグ" />
+    </div>
+    <p id="errBox" class="text-xs text-red-500 mt-1 hidden"></p>
+  </section>
+
+  <section class="bg-white rounded-2xl shadow-lg p-5 mb-4">
+    <label for="text" class="block text-xs text-purple-700 mb-1">テスト対象テキスト</label>
+    <textarea id="text" rows="6"
+      class="w-full mono border-2 border-purple-200 rounded-lg px-3 py-2 focus:outline-none focus:border-purple-500"
+      aria-label="テスト対象">user@example.com と admin@test.org に送ります。Contact: foo@bar.net</textarea>
+  </section>
+
+  <section class="bg-white rounded-2xl shadow-lg p-5 mb-4 live">
+    <h2 class="text-purple-800 font-bold mb-2">🎯 ハイライト</h2>
+    <pre id="highlighted" class="mono text-sm text-purple-900 leading-relaxed"></pre>
+  </section>
+
+  <section class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="font-bold text-purple-800 mb-2">📊 マッチ件数</h2>
+      <div id="cnt" class="text-3xl mono text-purple-600">0</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="font-bold text-purple-800 mb-2">⏱ 実行時間</h2>
+      <div id="ms" class="text-3xl mono text-purple-600">0.00ms</div>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-xl shadow p-4 mb-4">
+    <h2 class="font-bold text-purple-800 mb-2">🔍 マッチ詳細 (最大20件)</h2>
+    <ol id="matches" class="text-xs mono text-purple-900 space-y-1 max-h-60 overflow-y-auto"></ol>
+    <p id="matchesEmpty" class="text-xs text-purple-400">なし</p>
+  </section>
+
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-bold text-purple-800 mb-2">💾 ブックマーク（保存パターン）</h2>
+    <div class="flex gap-2 mb-2">
+      <input id="bmName" type="text" placeholder="名前 (例: email)"
+        class="flex-1 mono border border-purple-200 rounded px-2 py-1 text-sm" aria-label="ブックマーク名">
+      <button id="bmAdd" class="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded text-sm" aria-label="保存">+ 保存</button>
+    </div>
+    <ul id="bmList" class="text-xs mono text-purple-900 space-y-1"></ul>
+    <p id="bmEmpty" class="text-xs text-purple-400">空</p>
+  </section>
+
+  <footer class="text-center text-xs text-purple-400 mt-6">ブックマークは localStorage に保存</footer>
+</main>
+
+<script>
+const KEY = 'regex-tester:bookmarks';
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function run() {
+  const p = document.getElementById('pattern').value;
+  const f = document.getElementById('flags').value;
+  const text = document.getElementById('text').value;
+  const err = document.getElementById('errBox');
+  err.classList.add('hidden');
+  const hl = document.getElementById('highlighted');
+  const cnt = document.getElementById('cnt');
+  const ms = document.getElementById('ms');
+  const matchesList = document.getElementById('matches');
+  const matchesEmpty = document.getElementById('matchesEmpty');
+  matchesList.innerHTML = '';
+  if (!p) {
+    hl.innerHTML = escapeHtml(text);
+    cnt.textContent = 0;
+    ms.textContent = '0.00ms';
+    matchesEmpty.style.display = '';
+    return;
+  }
+  let regex;
+  try {
+    regex = new RegExp(p, f || 'g');
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+    return;
+  }
+  const isGlobal = (f || '').includes('g');
+  const t0 = performance.now();
+  let result;
+  const matches = [];
+  if (isGlobal) {
+    let m, guard = 0;
+    while ((m = regex.exec(text)) !== null && guard++ < 5000) {
+      matches.push({ idx: m.index, text: m[0], groups: m.slice(1) });
+      if (m.index === regex.lastIndex) regex.lastIndex++;
+    }
+  } else {
+    const m = regex.exec(text);
+    if (m) matches.push({ idx: m.index, text: m[0], groups: m.slice(1) });
+  }
+  const t1 = performance.now();
+  ms.textContent = (t1 - t0).toFixed(2) + 'ms';
+  cnt.textContent = matches.length;
+
+  let html = ''; let pos = 0;
+  matches.forEach((m, i) => {
+    html += escapeHtml(text.slice(pos, m.idx));
+    const cls = (i % 2 === 0) ? 'hl' : 'hl-2';
+    html += `<span class="${cls}">${escapeHtml(m.text)}</span>`;
+    pos = m.idx + m.text.length;
+  });
+  html += escapeHtml(text.slice(pos));
+  hl.innerHTML = html || '<span class="text-purple-300">入力なし</span>';
+
+  if (matches.length === 0) {
+    matchesEmpty.style.display = '';
+  } else {
+    matchesEmpty.style.display = 'none';
+    matches.slice(0, 20).forEach((m, i) => {
+      const li = document.createElement('li');
+      const grps = m.groups.length > 0 ? `  [${m.groups.map(g => g === undefined ? '∅' : g).join(' | ')}]` : '';
+      li.textContent = `#${i+1} @${m.idx}  "${m.text}"${grps}`;
+      matchesList.appendChild(li);
+    });
+  }
+}
+['pattern','flags','text'].forEach(id =>
+  document.getElementById(id).addEventListener('input', run)
+);
+document.getElementById('bmAdd').addEventListener('click', () => {
+  const name = document.getElementById('bmName').value.trim();
+  if (!name) return;
+  const p = document.getElementById('pattern').value;
+  const f = document.getElementById('flags').value;
+  const arr = JSON.parse(localStorage.getItem(KEY) || '[]');
+  arr.unshift({ name, pattern: p, flags: f });
+  arr.splice(20);
+  localStorage.setItem(KEY, JSON.stringify(arr));
+  document.getElementById('bmName').value = '';
+  renderBookmarks();
+});
+function renderBookmarks() {
+  const arr = JSON.parse(localStorage.getItem(KEY) || '[]');
+  const list = document.getElementById('bmList');
+  const empty = document.getElementById('bmEmpty');
+  list.innerHTML = '';
+  if (arr.length === 0) { empty.style.display = ''; return; }
+  empty.style.display = 'none';
+  arr.forEach((bm, i) => {
+    const li = document.createElement('li');
+    li.className = 'flex items-center gap-2';
+    li.innerHTML = `<button class="flex-1 text-left hover:text-purple-600" data-load="${i}" aria-label="${escapeHtml(bm.name)}を読み込み">📌 ${escapeHtml(bm.name)} <span class="text-purple-400 ml-2">/${escapeHtml(bm.pattern)}/${escapeHtml(bm.flags)}</span></button><button class="text-red-400 hover:text-red-600" data-del="${i}" aria-label="${escapeHtml(bm.name)}を削除">✕</button>`;
+    list.appendChild(li);
+  });
+  list.querySelectorAll('[data-load]').forEach(b => b.addEventListener('click', () => {
+    const i = parseInt(b.dataset.load, 10);
+    const arr = JSON.parse(localStorage.getItem(KEY) || '[]');
+    document.getElementById('pattern').value = arr[i].pattern;
+    document.getElementById('flags').value = arr[i].flags;
+    run();
+  }));
+  list.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+    const i = parseInt(b.dataset.del, 10);
+    const arr = JSON.parse(localStorage.getItem(KEY) || '[]');
+    arr.splice(i, 1);
+    localStorage.setItem(KEY, JSON.stringify(arr));
+    renderBookmarks();
+  }));
+}
+run();
+renderBookmarks();
+</script>
+</body>
+</html>
